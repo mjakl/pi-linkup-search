@@ -359,15 +359,18 @@ function extractSearchResultImages(result: LinkupSearchResult | LinkupSource | L
 }
 
 function formatSearchImages(images: unknown[]): string | undefined {
-  const lines = images
-    .map((image) => {
-      const url = extractImageUrl(image);
-      if (!url) return undefined;
-      const alt = extractImageAlt(image);
-      return `- ${url}${alt ? ` (${previewText(alt, 120)})` : ""}`;
-    })
-    .filter((line): line is string => Boolean(line))
-    .slice(0, 10);
+  const seenUrls = new Set<string>();
+  const lines: string[] = [];
+
+  for (const image of images) {
+    const url = extractImageUrl(image);
+    if (!url || seenUrls.has(url)) continue;
+
+    seenUrls.add(url);
+    const alt = extractImageAlt(image);
+    lines.push(`- ${url}${alt ? ` (${previewText(alt, 120)})` : ""}`);
+    if (lines.length >= 10) break;
+  }
 
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
@@ -375,10 +378,12 @@ function formatSearchImages(images: unknown[]): string | undefined {
 function countSearchImages(response: LinkupSearchResponse): number {
   const results = Array.isArray(response.results) ? response.results : [];
   const sources = Array.isArray(response.sources) ? response.sources : [];
-  return [response, ...results, ...sources]
+  const imageUrls = [response, ...results, ...sources]
     .flatMap(extractSearchResultImages)
-    .filter(extractImageUrl)
-    .length;
+    .map(extractImageUrl)
+    .filter((url): url is string => Boolean(url));
+
+  return new Set(imageUrls).size;
 }
 
 function formatSearchResultMetadata(result: LinkupSearchResult | LinkupSource): string | undefined {
@@ -390,11 +395,12 @@ function formatSearchResultMetadata(result: LinkupSearchResult | LinkupSource): 
   const metadata: string[] = [];
 
   const addFirst = (label: string, keys: string[]) => {
+    for (const key of keys) usedKeys.add(key);
+
     for (const key of keys) {
       const value = formatScalarMetadataValue(result[key]);
       if (!value) continue;
       metadata.push(`${label}: ${value}`);
-      usedKeys.add(key);
       return;
     }
   };
@@ -474,11 +480,16 @@ function escapeXmlAttribute(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
+function neutralizeFetchedContentBoundary(content: string): string {
+  return content.replace(/<\/linkup_fetched_content/gi, "&lt;/linkup_fetched_content");
+}
+
 function formatFetchResult(url: string, response: LinkupFetchResponse): string {
   let output = `## Fetched Page\n\n**URL:** ${url}\n\n> ${UNTRUSTED_WEB_CONTENT_NOTICE}\n\n`;
 
   if (response.markdown?.trim()) {
-    output += `<linkup_fetched_content url="${escapeXmlAttribute(url)}">\n\n${response.markdown.trim()}\n\n</linkup_fetched_content>\n\n`;
+    const markdown = neutralizeFetchedContentBoundary(response.markdown.trim());
+    output += `<linkup_fetched_content url="${escapeXmlAttribute(url)}">\n\n${markdown}\n\n</linkup_fetched_content>\n\n`;
   } else {
     output += "_No markdown content returned._\n\n";
   }
