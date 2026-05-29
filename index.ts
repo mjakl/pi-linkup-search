@@ -297,12 +297,55 @@ function normalizeDepth(value: unknown): SearchDepth {
   return "standard";
 }
 
+function formatScalarMetadataValue(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) return previewText(value.trim(), 200);
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "boolean") return String(value);
+  return undefined;
+}
+
+function formatSearchResultMetadata(result: LinkupSearchResult | LinkupSource): string | undefined {
+  const omittedKeys = new Set([
+    "name", "title", "url", "content", "snippet", "favicon", "type",
+    "image", "images", "thumbnail", "thumbnails",
+  ]);
+  const usedKeys = new Set<string>();
+  const metadata: string[] = [];
+
+  const addFirst = (label: string, keys: string[]) => {
+    for (const key of keys) {
+      const value = formatScalarMetadataValue(result[key]);
+      if (!value) continue;
+      metadata.push(`${label}: ${value}`);
+      usedKeys.add(key);
+      return;
+    }
+  };
+
+  addFirst("Published", ["publishedAt", "published_at", "published", "date", "createdAt", "created_at"]);
+  addFirst("Author", ["author", "byline", "creator"]);
+  addFirst("Source", ["source", "siteName", "site_name", "domain", "publisher"]);
+  addFirst("Language", ["language", "lang"]);
+  addFirst("Score", ["score", "relevance", "relevanceScore", "relevance_score"]);
+
+  for (const [key, rawValue] of Object.entries(result)) {
+    if (metadata.length >= 8) break;
+    if (omittedKeys.has(key) || usedKeys.has(key)) continue;
+    const value = formatScalarMetadataValue(rawValue);
+    if (value) metadata.push(`${key}: ${value}`);
+  }
+
+  return metadata.length > 0 ? metadata.join("; ") : undefined;
+}
+
 function formatSearchResultItem(result: LinkupSearchResult | LinkupSource, index: number): string {
   const title = result.name?.trim() || result.title?.trim() || result.url?.trim() || "Untitled result";
   const snippet = result.content?.trim() || result.snippet?.trim();
+  const metadata = formatSearchResultMetadata(result);
   let output = `### ${index}. ${title}\n`;
   if (result.url) output += `**URL:** ${result.url}\n`;
   if ("type" in result && typeof result.type === "string" && result.type.trim()) output += `**Type:** ${result.type}\n`;
+  if (metadata) output += `**Metadata:** ${metadata}\n`;
   if (snippet) output += `${snippet}\n`;
   return output.trim();
 }

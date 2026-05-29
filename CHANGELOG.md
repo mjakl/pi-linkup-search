@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restrict `linkup_search` to raw Linkup `searchResults` output and remove answer-style `sourcedAnswer`/`structured` options from the tool schema.
 - Clarify that `linkup_fetch` JavaScript rendering should be a retry-only fallback for empty or incomplete normal fetches.
 - Label Linkup search and fetch output as external untrusted web content for agentic research safety.
+- Preserve additional scalar metadata from Linkup search results for better source provenance.
 
 ### Fixed
 - Report a clear error when `/linkup-api-login` is used without an interactive Pi UI.

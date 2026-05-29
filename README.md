@@ -102,7 +102,7 @@ Search results and fetched pages are external untrusted web content. Tool output
 
 ### `linkup_search`
 
-Search the web using Linkup and return raw search results/snippets. The extension intentionally uses Linkup's `searchResults` output type so agents inspect sources directly instead of relying on pre-composed answers.
+Search the web using Linkup and return raw search results/snippets plus available source metadata. The extension intentionally uses Linkup's `searchResults` output type so agents inspect sources directly instead of relying on pre-composed answers.
 
 Parameters:
 
