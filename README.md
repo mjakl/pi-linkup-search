@@ -149,7 +149,7 @@ Example:
 }
 ```
 
-Use `renderJs: true` only when needed for client-rendered pages; it costs more than a normal fetch.
+Default `renderJs` to `false`. Retry with `renderJs: true` only when the normal fetch returns empty or clearly incomplete content; JS rendering costs more, is slower, and may include more page chrome.
 
 ## Pricing notes
 

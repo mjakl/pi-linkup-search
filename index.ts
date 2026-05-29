@@ -559,11 +559,11 @@ export default function (pi: ExtensionAPI) {
     promptSnippet: "linkup_fetch: Fetch a public HTTP(S) page or PDF as clean markdown using Linkup Fetch.",
     promptGuidelines: [
       "Use linkup_fetch when full page markdown is needed after search results or when the user asks to fetch page contents.",
-      "linkup_fetch supports public HTTP(S) HTML/PDF URLs. Set renderJs only for pages that need JavaScript rendering because it costs more.",
+      "linkup_fetch supports public HTTP(S) HTML/PDF URLs. Default renderJs to false. Retry with renderJs=true only when normal fetch returns empty or clearly incomplete content, because JS rendering costs more, is slower, and may include more page chrome.",
     ],
     parameters: Type.Object({
       url: Type.String({ description: "HTTP(S) URL to fetch" }),
-      renderJs: Type.Optional(Type.Boolean({ description: "Render JavaScript before extraction; default: false" })),
+      renderJs: Type.Optional(Type.Boolean({ description: "Render JavaScript before extraction; default false. Use only as a retry when normal fetch returns empty or clearly incomplete content, because it costs more, is slower, and may include more page chrome." })),
       includeRawHtml: Type.Optional(Type.Boolean({ description: "Include original HTML in response; default: false" })),
       extractImages: Type.Optional(Type.Boolean({ description: "Extract image URLs; default: false" })),
     }),
