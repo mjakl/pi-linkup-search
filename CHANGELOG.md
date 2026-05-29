@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Render image URLs returned by Linkup search when `includeImages` is enabled.
 - Keep Linkup API timeouts active through response body reads and allow more time for deep search and JavaScript-rendered fetches.
 - Make fetched-content delimiters more robust against pages containing the closing marker and deduplicate displayed search images/metadata buckets.
+- Neutralize raw HTML fence and fetched-content boundary markers and normalize fetched image formatting.
 
 ### Fixed
 - Report a clear error when `/linkup-api-login` is used without an interactive Pi UI.

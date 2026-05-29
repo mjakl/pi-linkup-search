@@ -484,6 +484,10 @@ function neutralizeFetchedContentBoundary(content: string): string {
   return content.replace(/<\/linkup_fetched_content/gi, "&lt;/linkup_fetched_content");
 }
 
+function neutralizeMarkdownCodeFence(content: string): string {
+  return content.replaceAll("```", "`\u200b``");
+}
+
 function formatFetchResult(url: string, response: LinkupFetchResponse): string {
   let output = `## Fetched Page\n\n**URL:** ${url}\n\n> ${UNTRUSTED_WEB_CONTENT_NOTICE}\n\n`;
 
@@ -497,14 +501,17 @@ function formatFetchResult(url: string, response: LinkupFetchResponse): string {
   if (Array.isArray(response.images) && response.images.length > 0) {
     output += "## Images\n\n";
     for (const image of response.images) {
-      const alt = image.alt ? ` (${image.alt})` : "";
-      if (image.url) output += `- ${image.url}${alt}\n`;
+      const url = extractImageUrl(image);
+      if (!url) continue;
+      const alt = extractImageAlt(image);
+      output += `- ${url}${alt ? ` (${previewText(alt, 120)})` : ""}\n`;
     }
     output += "\n";
   }
 
   if (response.rawHtml?.trim()) {
-    output += `## Raw HTML\n\n\`\`\`html\n${response.rawHtml.trim()}\n\`\`\`\n`;
+    const rawHtml = neutralizeMarkdownCodeFence(neutralizeFetchedContentBoundary(response.rawHtml.trim()));
+    output += `## Raw HTML\n\n\`\`\`html\n${rawHtml}\n\`\`\`\n`;
   }
 
   return output.trim();
