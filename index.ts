@@ -190,10 +190,15 @@ async function linkupPost<T>(
   timeoutMs = 30_000
 ): Promise<T> {
   const timeoutController = new AbortController();
-  const timeout = setTimeout(() => timeoutController.abort(), timeoutMs);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeoutController.signal]) : timeoutController.signal;
 
-  let response: Response;
+  let response!: Response;
+  let text = "";
   try {
     response = await fetch(`${LINKUP_API_BASE_URL}${endpoint}`, {
       method: "POST",
@@ -205,16 +210,18 @@ async function linkupPost<T>(
       body: JSON.stringify(body),
       signal: requestSignal,
     });
+    text = await response.text();
   } catch (err) {
-    if (timeoutController.signal.aborted) {
+    if (signal?.aborted) {
+      throw err;
+    }
+    if (timedOut) {
       throw new Error(`Linkup API request timed out after ${Math.round(timeoutMs / 1000)}s`);
     }
     throw err;
   } finally {
     clearTimeout(timeout);
   }
-
-  const text = await response.text();
   let parsed: unknown;
   if (text) {
     try {
@@ -269,7 +276,7 @@ async function linkupSearch(
   if (toDate) body.toDate = toDate;
   if (includeImages) body.includeImages = true;
 
-  return linkupPost<LinkupSearchResponse>("/search", apiKey, body, signal, depth === "deep" ? 60_000 : 30_000);
+  return linkupPost<LinkupSearchResponse>("/search", apiKey, body, signal, depth === "deep" ? 120_000 : 30_000);
 }
 
 async function linkupFetch(
@@ -285,7 +292,7 @@ async function linkupFetch(
     renderJs,
     includeRawHtml,
     extractImages,
-  }, signal, renderJs ? 45_000 : 30_000);
+  }, signal, renderJs ? 90_000 : 30_000);
 }
 
 function normalizeFetchUrl(rawUrl: string): string {
