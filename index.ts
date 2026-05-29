@@ -88,6 +88,14 @@ function normalizeApiKey(apiKey: string): string {
   return trimmed.toLowerCase().startsWith("bearer ") ? trimmed.slice(7).trim() : trimmed;
 }
 
+function requireValidApiKey(apiKey: string): string {
+  const normalized = normalizeApiKey(apiKey);
+  if (normalized.length < 10) {
+    throw new Error("Invalid Linkup API key format");
+  }
+  return normalized;
+}
+
 function getApiKey(): string | undefined {
   const envApiKey = process.env.LINKUP_API_KEY;
   if (envApiKey?.trim()) return normalizeApiKey(envApiKey);
@@ -99,21 +107,12 @@ function getApiKey(): string | undefined {
 }
 
 function setApiKey(apiKey: string): void {
-  const normalized = normalizeApiKey(apiKey);
-  if (normalized.length < 10) {
-    throw new Error("Invalid API key format");
-  }
-  saveConfig({ apiKey: normalized });
+  saveConfig({ apiKey: requireValidApiKey(apiKey) });
 }
 
 function clampInteger(value: unknown, defaultValue: number, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return defaultValue;
   return Math.max(min, Math.min(max, Math.trunc(value)));
-}
-
-function clampNumber(value: unknown, min: number, max: number): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-  return Math.max(min, Math.min(max, value));
 }
 
 function boolValue(value: unknown, defaultValue = false): boolean {
@@ -157,18 +156,33 @@ async function linkupPost<T>(
   endpoint: string,
   apiKey: string,
   body: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs = 30_000
 ): Promise<T> {
-  const response = await fetch(`${LINKUP_API_BASE_URL}${endpoint}`, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "Accept": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  const timeoutController = new AbortController();
+  const timeout = setTimeout(() => timeoutController.abort(), timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutController.signal]) : timeoutController.signal;
+
+  let response: Response;
+  try {
+    response = await fetch(`${LINKUP_API_BASE_URL}${endpoint}`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: requestSignal,
+    });
+  } catch (err) {
+    if (timeoutController.signal.aborted) {
+      throw new Error(`Linkup API request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
 
   const text = await response.text();
   let parsed: unknown;
@@ -205,7 +219,7 @@ async function linkupSearch(
   apiKey: string,
   depth: SearchDepth,
   outputType: SearchOutputType,
-  maxResults: number,
+  maxResults: number | undefined,
   includeDomains: string[] | undefined,
   excludeDomains: string[] | undefined,
   fromDate: string | undefined,
@@ -220,9 +234,9 @@ async function linkupSearch(
     q: query,
     depth,
     outputType,
-    maxResults,
   };
 
+  if (maxResults !== undefined) body.maxResults = maxResults;
   if (includeDomains) body.includeDomains = includeDomains;
   if (excludeDomains) body.excludeDomains = excludeDomains;
   if (fromDate) body.fromDate = fromDate;
@@ -232,7 +246,7 @@ async function linkupSearch(
   if (includeSources && outputType === "structured") body.includeSources = true;
   if (structuredOutputSchema && outputType === "structured") body.structuredOutputSchema = structuredOutputSchema;
 
-  return linkupPost<LinkupSearchResponse>("/search", apiKey, body, signal);
+  return linkupPost<LinkupSearchResponse>("/search", apiKey, body, signal, depth === "deep" ? 60_000 : 30_000);
 }
 
 async function linkupFetch(
@@ -248,7 +262,7 @@ async function linkupFetch(
     renderJs,
     includeRawHtml,
     extractImages,
-  }, signal);
+  }, signal, renderJs ? 45_000 : 30_000);
 }
 
 function normalizeFetchUrl(rawUrl: string): string {
@@ -379,7 +393,7 @@ export default function (pi: ExtensionAPI) {
         Type.Literal("structured"),
       ], { description: "Output type; default: searchResults" })),
       maxResults: Type.Optional(Type.Number({
-        description: "Maximum number of results to return; default: 10",
+        description: "Maximum number of results to return; if omitted, Linkup applies its server-side default",
         minimum: 1,
         maximum: 100,
       })),
@@ -411,7 +425,7 @@ export default function (pi: ExtensionAPI) {
 
       const depth = normalizeDepth(params.depth);
       const outputType = normalizeOutputType(params.outputType);
-      const maxResults = clampInteger(params.maxResults, 10, 1, 100);
+      const maxResults = typeof params.maxResults === "number" ? clampInteger(params.maxResults, 10, 1, 100) : undefined;
 
       if (outputType === "structured" && !params.structuredOutputSchema?.trim()) {
         throw new Error("structuredOutputSchema is required when outputType is structured");
@@ -475,7 +489,7 @@ export default function (pi: ExtensionAPI) {
       return new Text(
         theme.fg("toolTitle", theme.bold("linkup_search ")) +
         theme.fg("muted", `[${depth}] `) +
-        theme.fg("accent", `\"${display}\"`),
+        theme.fg("accent", `"${display}"`),
         0, 0
       );
     },
@@ -487,7 +501,6 @@ export default function (pi: ExtensionAPI) {
         depth?: string;
         outputType?: string;
         hasAnswer?: boolean;
-        error?: string;
         cancelled?: boolean;
       };
 
@@ -499,8 +512,8 @@ export default function (pi: ExtensionAPI) {
         return new Text(theme.fg("muted", "Cancelled"), 0, 0);
       }
 
-      if (details?.error || context.isError) {
-        const errorText = details?.error || result.content.find(c => c.type === "text")?.text || "Unknown error";
+      if (context.isError) {
+        const errorText = result.content.find(c => c.type === "text")?.text || "Unknown error";
         return new Text(theme.fg("error", `Error: ${errorText}`), 0, 0);
       }
 
@@ -600,7 +613,6 @@ export default function (pi: ExtensionAPI) {
         imageCount?: number;
         renderJs?: boolean;
         hasMarkdown?: boolean;
-        error?: string;
         cancelled?: boolean;
       };
 
@@ -612,8 +624,8 @@ export default function (pi: ExtensionAPI) {
         return new Text(theme.fg("muted", "Cancelled"), 0, 0);
       }
 
-      if (details?.error || context.isError) {
-        const errorText = details?.error || result.content.find(c => c.type === "text")?.text || "Unknown error";
+      if (context.isError) {
+        const errorText = result.content.find(c => c.type === "text")?.text || "Unknown error";
         return new Text(theme.fg("error", `Error: ${errorText}`), 0, 0);
       }
 

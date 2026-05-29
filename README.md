@@ -7,7 +7,7 @@ This extension provides:
 - `linkup_search` — web search via the Linkup Search API
 - `linkup_fetch` — public HTTP(S) page/PDF extraction as markdown via the Linkup Fetch API
 
-It is modeled after `@mjakl/pi-kagi-api`, but uses Linkup instead of Kagi for search and extraction.
+This is a Pi-only extension package. It ships raw TypeScript because Pi loads extension entry points directly from `pi.extensions`; it is not intended as a standalone npm library.
 
 ## Requirements
 

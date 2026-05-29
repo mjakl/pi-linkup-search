@@ -16,6 +16,9 @@
     "pack:dry-run": "npm pack --dry-run",
     "publish:dry-run": "npm publish --dry-run"
   },
+  "engines": {
+    "node": ">=20.3"
+  },
   "pi": {
     "extensions": [
       "./index.ts"
