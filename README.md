@@ -88,9 +88,12 @@ The file format is:
 
 ```json
 {
-  "apiKey": "your-api-key-here"
+  "apiKey": "your-api-key-here",
+  "deep": false
 }
 ```
+
+`deep` defaults to `false`. When disabled, deep search is not advertised in the `linkup_search` tool schema or prompt guidance. To enable Linkup deep search, set `"deep": true` and reload Pi.
 
 The extension writes this file with restrictive permissions (`0600`) where supported.
 
@@ -107,7 +110,7 @@ Search the web using Linkup and return raw search results/snippets plus availabl
 Parameters:
 
 - `query` — natural-language search query
-- `depth` — optional search depth: `fast`, `standard`, or `deep`; default `standard`
+- `depth` — optional search depth: `fast` or `standard` by default; `deep` is available only when `"deep": true` is set in `linkup-search.json`; default `standard`
 - `maxResults` — optional result limit, 1–100; if omitted, Linkup applies its server-side default
 - `includeDomains` — optional array of domains to search within
 - `excludeDomains` — optional array of domains to exclude
@@ -129,7 +132,7 @@ Depth guidance:
 
 - `fast` — sub-second focused lookups; no LLM/query reinterpretation/scraping
 - `standard` — single-iteration agentic search; good default for general use
-- `deep` — multi-iteration agentic search and scrape chaining; higher latency and cost
+- `deep` — multi-iteration agentic search and scrape chaining; higher latency and cost; disabled unless explicitly enabled with `"deep": true` in config
 
 ### `linkup_fetch`
 
@@ -158,7 +161,7 @@ Default `renderJs` to `false`. Retry with `renderJs: true` only when the normal 
 As of the current Linkup docs:
 
 - Search `fast`/`standard`: $0.005 per call
-- Search `deep`: $0.05 per call
+- Search `deep` (only when explicitly enabled): $0.05 per call
 - Fetch without JS rendering: $0.001 per call
 - Fetch with JS rendering: $0.005 per call
 
