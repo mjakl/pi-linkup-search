@@ -42,6 +42,7 @@
     "access": "public"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "^0.75.4",
     "@earendil-works/pi-coding-agent": "^0.75.4",
     "@earendil-works/pi-tui": "^0.75.4",
     "@types/node": "^25.2.3",
@@ -49,6 +50,7 @@
     "typescript": "^5.9.3"
   },
   "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
@@ -61,6 +63,9 @@
       "optional": true
     },
     "typebox": {
+      "optional": true
+    },
+    "@earendil-works/pi-ai": {
       "optional": true
     }
   }

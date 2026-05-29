@@ -1,8 +1,17 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  formatSize,
+  getAgentDir,
+  truncateHead,
+  type ExtensionAPI,
+  type TruncationResult,
+} from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 const CONFIG_FILE = path.join(getAgentDir(), "linkup-search.json");
@@ -55,6 +64,12 @@ interface LinkupApiErrorBody {
   message?: unknown;
   detail?: unknown;
   [key: string]: unknown;
+}
+
+interface TruncatedOutput {
+  text: string;
+  truncation?: TruncationResult;
+  fullOutputPath?: string;
 }
 
 function loadConfig(): LinkupConfig {
@@ -361,6 +376,37 @@ function formatFetchResult(url: string, response: LinkupFetchResponse): string {
   return output.trim();
 }
 
+function truncateToolOutput(output: string, tempPrefix: string): TruncatedOutput {
+  const truncation = truncateHead(output, {
+    maxLines: DEFAULT_MAX_LINES,
+    maxBytes: DEFAULT_MAX_BYTES,
+  });
+
+  if (!truncation.truncated) {
+    return { text: output };
+  }
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `${tempPrefix}-`));
+  const fullOutputPath = path.join(tempDir, "output.md");
+  fs.writeFileSync(fullOutputPath, output, { encoding: "utf-8", mode: 0o600 });
+
+  try {
+    fs.chmodSync(fullOutputPath, 0o600);
+  } catch {
+    // Best effort only. Some platforms/filesystems do not support POSIX modes.
+  }
+
+  const omittedLines = truncation.totalLines - truncation.outputLines;
+  const omittedBytes = truncation.totalBytes - truncation.outputBytes;
+  let text = truncation.content.trimEnd();
+  text += `\n\n[Output truncated: showing ${truncation.outputLines} of ${truncation.totalLines} lines`;
+  text += ` (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}).`;
+  text += ` ${omittedLines} lines (${formatSize(omittedBytes)}) omitted.`;
+  text += ` Full output saved to: ${fullOutputPath}]`;
+
+  return { text, truncation, fullOutputPath };
+}
+
 function previewText(text: string, maxLength = 300): string {
   return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
 }
@@ -373,25 +419,21 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "linkup_search",
     label: "Linkup Search",
-    description: "Search the web using the Linkup Search API",
+    description: `Search the web using the Linkup Search API. Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)} (whichever is hit first).`,
     promptSnippet: "linkup_search: Search the web using Linkup. Supports fast, standard, and deep depths plus searchResults, sourcedAnswer, or structured output.",
     promptGuidelines: [
       "Use linkup_search when current web search results would help answer the user's request.",
-      "Default to standard/searchResults for general search. Use fast for simple focused lookups and deep only when broader multi-step coverage is worth the higher cost.",
+      "For linkup_search, default to standard/searchResults for general search. Use fast for simple focused lookups and deep only when broader multi-step coverage is worth the higher cost.",
       "linkup_search returns snippets or sourced answers; use linkup_fetch for full page markdown when needed.",
     ],
     parameters: Type.Object({
       query: Type.String({ description: "Natural-language search query" }),
-      depth: Type.Optional(Type.Union([
-        Type.Literal("fast"),
-        Type.Literal("standard"),
-        Type.Literal("deep"),
-      ], { description: "Search depth: fast (<1s focused), standard (agentic), or deep (multi-iteration); default: standard" })),
-      outputType: Type.Optional(Type.Union([
-        Type.Literal("searchResults"),
-        Type.Literal("sourcedAnswer"),
-        Type.Literal("structured"),
-      ], { description: "Output type; default: searchResults" })),
+      depth: Type.Optional(StringEnum(["fast", "standard", "deep"] as const, {
+        description: "Search depth: fast (<1s focused), standard (agentic), or deep (multi-iteration); default: standard",
+      })),
+      outputType: Type.Optional(StringEnum(["searchResults", "sourcedAnswer", "structured"] as const, {
+        description: "Output type; default: searchResults",
+      })),
       maxResults: Type.Optional(Type.Number({
         description: "Maximum number of results to return; if omitted, Linkup applies its server-side default",
         minimum: 1,
@@ -453,12 +495,13 @@ export default function (pi: ExtensionAPI) {
           unknownToString(params.structuredOutputSchema),
           signal
         );
-        const output = formatSearchResults(response);
+        const formattedOutput = formatSearchResults(response);
+        const output = truncateToolOutput(formattedOutput, "pi-linkup-search");
         const resultCount = Array.isArray(response.results) ? response.results.length : 0;
         const sourceCount = Array.isArray(response.sources) ? response.sources.length : 0;
 
         return {
-          content: [{ type: "text", text: output }],
+          content: [{ type: "text", text: output.text }],
           details: {
             query: params.query,
             depth,
@@ -466,6 +509,9 @@ export default function (pi: ExtensionAPI) {
             resultCount,
             sourceCount,
             hasAnswer: typeof response.answer === "string" && response.answer.trim().length > 0,
+            truncated: Boolean(output.truncation?.truncated),
+            truncation: output.truncation,
+            fullOutputPath: output.fullOutputPath,
           },
         };
       } catch (err) {
@@ -501,6 +547,8 @@ export default function (pi: ExtensionAPI) {
         depth?: string;
         outputType?: string;
         hasAnswer?: boolean;
+        truncated?: boolean;
+        fullOutputPath?: string;
         cancelled?: boolean;
       };
 
@@ -524,6 +572,9 @@ export default function (pi: ExtensionAPI) {
       if (details?.hasAnswer) {
         statusLine += theme.fg("muted", ", answer");
       }
+      if (details?.truncated) {
+        statusLine += theme.fg("warning", ", truncated");
+      }
       if (details?.depth || details?.outputType) {
         statusLine += theme.fg("dim", ` (${details?.depth ?? "standard"}/${details?.outputType ?? "searchResults"})`);
       }
@@ -533,18 +584,22 @@ export default function (pi: ExtensionAPI) {
       }
 
       const textContent = result.content.find(c => c.type === "text")?.text || "";
-      return new Text(statusLine + "\n" + theme.fg("dim", previewText(textContent)), 0, 0);
+      let expandedText = statusLine + "\n" + theme.fg("dim", previewText(textContent));
+      if (details?.fullOutputPath) {
+        expandedText += "\n" + theme.fg("dim", `Full output: ${details.fullOutputPath}`);
+      }
+      return new Text(expandedText, 0, 0);
     },
   });
 
   pi.registerTool({
     name: "linkup_fetch",
     label: "Linkup Fetch",
-    description: "Fetch page contents as markdown using the Linkup Fetch API",
+    description: `Fetch page contents as markdown using the Linkup Fetch API. Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)} (whichever is hit first).`,
     promptSnippet: "linkup_fetch: Fetch a public HTTP(S) page or PDF as clean markdown using Linkup Fetch.",
     promptGuidelines: [
       "Use linkup_fetch when full page markdown is needed after search results or when the user asks to fetch page contents.",
-      "Linkup Fetch supports public HTTP(S) HTML/PDF URLs. Set renderJs only for pages that need JavaScript rendering because it costs more.",
+      "linkup_fetch supports public HTTP(S) HTML/PDF URLs. Set renderJs only for pages that need JavaScript rendering because it costs more.",
     ],
     parameters: Type.Object({
       url: Type.String({ description: "HTTP(S) URL to fetch" }),
@@ -571,17 +626,21 @@ export default function (pi: ExtensionAPI) {
 
       try {
         const response = await linkupFetch(url, apiKey, renderJs, includeRawHtml, extractImages, signal);
-        const output = formatFetchResult(url, response);
+        const formattedOutput = formatFetchResult(url, response);
+        const output = truncateToolOutput(formattedOutput, "pi-linkup-fetch");
         const imageCount = Array.isArray(response.images) ? response.images.length : 0;
 
         return {
-          content: [{ type: "text", text: output }],
+          content: [{ type: "text", text: output.text }],
           details: {
             url,
             renderJs,
             includeRawHtml,
             imageCount,
             hasMarkdown: typeof response.markdown === "string" && response.markdown.trim().length > 0,
+            truncated: Boolean(output.truncation?.truncated),
+            truncation: output.truncation,
+            fullOutputPath: output.fullOutputPath,
           },
         };
       } catch (err) {
@@ -613,6 +672,8 @@ export default function (pi: ExtensionAPI) {
         imageCount?: number;
         renderJs?: boolean;
         hasMarkdown?: boolean;
+        truncated?: boolean;
+        fullOutputPath?: string;
         cancelled?: boolean;
       };
 
@@ -633,6 +694,9 @@ export default function (pi: ExtensionAPI) {
       if ((details?.imageCount ?? 0) > 0) {
         statusLine += theme.fg("muted", `, ${pluralize(details?.imageCount ?? 0, "image")}`);
       }
+      if (details?.truncated) {
+        statusLine += theme.fg("warning", ", truncated");
+      }
       if (details?.renderJs) {
         statusLine += theme.fg("dim", " (JS rendered)");
       }
@@ -642,13 +706,21 @@ export default function (pi: ExtensionAPI) {
       }
 
       const textContent = result.content.find(c => c.type === "text")?.text || "";
-      return new Text(statusLine + "\n" + theme.fg("dim", previewText(textContent)), 0, 0);
+      let expandedText = statusLine + "\n" + theme.fg("dim", previewText(textContent));
+      if (details?.fullOutputPath) {
+        expandedText += "\n" + theme.fg("dim", `Full output: ${details.fullOutputPath}`);
+      }
+      return new Text(expandedText, 0, 0);
     },
   });
 
   pi.registerCommand("linkup-api-login", {
     description: "Set Linkup API key for Linkup search/fetch tools",
     handler: async (_args, ctx) => {
+      if (!ctx.hasUI) {
+        throw new Error("Interactive Linkup API login requires Pi UI. Set LINKUP_API_KEY instead.");
+      }
+
       const currentApiKey = getApiKey();
 
       const apiKey = await ctx.ui.input(

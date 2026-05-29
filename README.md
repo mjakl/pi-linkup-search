@@ -96,6 +96,8 @@ The extension writes this file with restrictive permissions (`0600`) where suppo
 
 ## Tools
 
+Both tools truncate returned content to 2,000 lines or 50KB, whichever is hit first. If output is truncated, the tool result includes a notice and saves the full formatted output to a temporary file.
+
 ### `linkup_search`
 
 Search the web using Linkup.
@@ -105,7 +107,7 @@ Parameters:
 - `query` — natural-language search query
 - `depth` — optional search depth: `fast`, `standard`, or `deep`; default `standard`
 - `outputType` — optional output type: `searchResults`, `sourcedAnswer`, or `structured`; default `searchResults`
-- `maxResults` — optional result limit, 1–100, default 10
+- `maxResults` — optional result limit, 1–100; if omitted, Linkup applies its server-side default
 - `includeDomains` — optional array of domains to search within
 - `excludeDomains` — optional array of domains to exclude
 - `fromDate` — optional earliest result date, `YYYY-MM-DD`
