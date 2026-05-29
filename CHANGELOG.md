@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Truncate `linkup_search` and `linkup_fetch` tool output to Pi's default 2,000-line/50KB limit and save full truncated output to a temporary file.
 - Use Pi's Google-compatible string enum schema helper for search options.
 - Document that omitted `maxResults` uses Linkup's server-side default.
+- Restrict `linkup_search` to raw Linkup `searchResults` output and remove answer-style `sourcedAnswer`/`structured` options from the tool schema.
 
 ### Fixed
 - Report a clear error when `/linkup-api-login` is used without an interactive Pi UI.

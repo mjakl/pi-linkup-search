@@ -18,7 +18,6 @@ const CONFIG_FILE = path.join(getAgentDir(), "linkup-search.json");
 const LINKUP_API_BASE_URL = "https://api.linkup.so/v1";
 
 type SearchDepth = "fast" | "standard" | "deep";
-type SearchOutputType = "searchResults" | "sourcedAnswer" | "structured";
 
 interface LinkupConfig {
   apiKey?: string;
@@ -47,7 +46,6 @@ interface LinkupSource {
 interface LinkupSearchResponse {
   results?: LinkupSearchResult[];
   sources?: LinkupSource[];
-  answer?: string;
   [key: string]: unknown;
 }
 
@@ -233,22 +231,18 @@ async function linkupSearch(
   query: string,
   apiKey: string,
   depth: SearchDepth,
-  outputType: SearchOutputType,
   maxResults: number | undefined,
   includeDomains: string[] | undefined,
   excludeDomains: string[] | undefined,
   fromDate: string | undefined,
   toDate: string | undefined,
   includeImages: boolean,
-  includeInlineCitations: boolean,
-  includeSources: boolean,
-  structuredOutputSchema: string | undefined,
   signal?: AbortSignal
 ): Promise<LinkupSearchResponse> {
   const body: Record<string, unknown> = {
     q: query,
     depth,
-    outputType,
+    outputType: "searchResults",
   };
 
   if (maxResults !== undefined) body.maxResults = maxResults;
@@ -257,9 +251,6 @@ async function linkupSearch(
   if (fromDate) body.fromDate = fromDate;
   if (toDate) body.toDate = toDate;
   if (includeImages) body.includeImages = true;
-  if (includeInlineCitations && outputType === "sourcedAnswer") body.includeInlineCitations = true;
-  if (includeSources && outputType === "structured") body.includeSources = true;
-  if (structuredOutputSchema && outputType === "structured") body.structuredOutputSchema = structuredOutputSchema;
 
   return linkupPost<LinkupSearchResponse>("/search", apiKey, body, signal, depth === "deep" ? 60_000 : 30_000);
 }
@@ -303,11 +294,6 @@ function normalizeDepth(value: unknown): SearchDepth {
   return "standard";
 }
 
-function normalizeOutputType(value: unknown): SearchOutputType {
-  if (value === "searchResults" || value === "sourcedAnswer" || value === "structured") return value;
-  return "searchResults";
-}
-
 function formatSearchResultItem(result: LinkupSearchResult | LinkupSource, index: number): string {
   const title = result.name?.trim() || result.title?.trim() || result.url?.trim() || "Untitled result";
   const snippet = result.content?.trim() || result.snippet?.trim();
@@ -320,10 +306,6 @@ function formatSearchResultItem(result: LinkupSearchResult | LinkupSource, index
 
 function formatSearchResults(response: LinkupSearchResponse): string {
   let output = "";
-
-  if (typeof response.answer === "string" && response.answer.trim()) {
-    output += `## Answer\n\n${response.answer.trim()}\n\n`;
-  }
 
   const results = Array.isArray(response.results) ? response.results : [];
   const sources = Array.isArray(response.sources) ? response.sources : [];
@@ -341,10 +323,10 @@ function formatSearchResults(response: LinkupSearchResponse): string {
   }
 
   if (!output.trim()) {
-    const reserved = new Set(["results", "sources", "answer"]);
+    const reserved = new Set(["results", "sources"]);
     const extraKeys = Object.keys(response).filter((key) => !reserved.has(key));
     if (extraKeys.length > 0) {
-      output = `## Structured Response\n\n\`\`\`json\n${JSON.stringify(response, null, 2)}\n\`\`\``;
+      output = `## Additional Response Data\n\n\`\`\`json\n${JSON.stringify(response, null, 2)}\n\`\`\``;
     }
   }
 
@@ -419,20 +401,17 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "linkup_search",
     label: "Linkup Search",
-    description: `Search the web using the Linkup Search API. Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)} (whichever is hit first).`,
-    promptSnippet: "linkup_search: Search the web using Linkup. Supports fast, standard, and deep depths plus searchResults, sourcedAnswer, or structured output.",
+    description: `Search the web using the Linkup Search API and return raw search results/snippets. Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)} (whichever is hit first).`,
+    promptSnippet: "linkup_search: Search the web using Linkup. Supports fast, standard, and deep depths and returns raw search results/snippets.",
     promptGuidelines: [
-      "Use linkup_search when current web search results would help answer the user's request.",
-      "For linkup_search, default to standard/searchResults for general search. Use fast for simple focused lookups and deep only when broader multi-step coverage is worth the higher cost.",
-      "linkup_search returns snippets or sourced answers; use linkup_fetch for full page markdown when needed.",
+      "Use linkup_search as the default web research tool when current web search results would help answer the user's request.",
+      "For linkup_search, default to standard depth for general search. Use fast for simple focused lookups and deep only when broader multi-step coverage is worth the higher cost.",
+      "linkup_search returns raw results/snippets for agentic source inspection; use linkup_fetch for full page markdown when needed.",
     ],
     parameters: Type.Object({
       query: Type.String({ description: "Natural-language search query" }),
       depth: Type.Optional(StringEnum(["fast", "standard", "deep"] as const, {
         description: "Search depth: fast (<1s focused), standard (agentic), or deep (multi-iteration); default: standard",
-      })),
-      outputType: Type.Optional(StringEnum(["searchResults", "sourcedAnswer", "structured"] as const, {
-        description: "Output type; default: searchResults",
       })),
       maxResults: Type.Optional(Type.Number({
         description: "Maximum number of results to return; if omitted, Linkup applies its server-side default",
@@ -450,9 +429,6 @@ export default function (pi: ExtensionAPI) {
       fromDate: Type.Optional(Type.String({ description: "Earliest result date, YYYY-MM-DD" })),
       toDate: Type.Optional(Type.String({ description: "Latest result date, YYYY-MM-DD" })),
       includeImages: Type.Optional(Type.Boolean({ description: "Include relevant images; default: false" })),
-      includeInlineCitations: Type.Optional(Type.Boolean({ description: "Include inline citations for sourcedAnswer output; default: false" })),
-      includeSources: Type.Optional(Type.Boolean({ description: "Include sources for structured output; default: false" })),
-      structuredOutputSchema: Type.Optional(Type.String({ description: "JSON schema string required when outputType is structured" })),
     }),
 
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
@@ -466,15 +442,10 @@ export default function (pi: ExtensionAPI) {
       }
 
       const depth = normalizeDepth(params.depth);
-      const outputType = normalizeOutputType(params.outputType);
       const maxResults = typeof params.maxResults === "number" ? clampInteger(params.maxResults, 10, 1, 100) : undefined;
 
-      if (outputType === "structured" && !params.structuredOutputSchema?.trim()) {
-        throw new Error("structuredOutputSchema is required when outputType is structured");
-      }
-
       onUpdate?.({
-        content: [{ type: "text", text: `Searching Linkup (${depth}/${outputType}) for \"${params.query}\"...` }],
+        content: [{ type: "text", text: `Searching Linkup (${depth}) for \"${params.query}\"...` }],
         details: {},
       });
 
@@ -483,16 +454,12 @@ export default function (pi: ExtensionAPI) {
           params.query,
           apiKey,
           depth,
-          outputType,
           maxResults,
           stringArray(params.includeDomains),
           stringArray(params.excludeDomains),
           unknownToString(params.fromDate),
           unknownToString(params.toDate),
           boolValue(params.includeImages),
-          boolValue(params.includeInlineCitations),
-          boolValue(params.includeSources),
-          unknownToString(params.structuredOutputSchema),
           signal
         );
         const formattedOutput = formatSearchResults(response);
@@ -505,10 +472,8 @@ export default function (pi: ExtensionAPI) {
           details: {
             query: params.query,
             depth,
-            outputType,
             resultCount,
             sourceCount,
-            hasAnswer: typeof response.answer === "string" && response.answer.trim().length > 0,
             truncated: Boolean(output.truncation?.truncated),
             truncation: output.truncation,
             fullOutputPath: output.fullOutputPath,
@@ -545,8 +510,6 @@ export default function (pi: ExtensionAPI) {
         resultCount?: number;
         sourceCount?: number;
         depth?: string;
-        outputType?: string;
-        hasAnswer?: boolean;
         truncated?: boolean;
         fullOutputPath?: string;
         cancelled?: boolean;
@@ -569,14 +532,11 @@ export default function (pi: ExtensionAPI) {
       if ((details?.sourceCount ?? 0) > 0) {
         statusLine += theme.fg("muted", `, ${pluralize(details?.sourceCount ?? 0, "source")}`);
       }
-      if (details?.hasAnswer) {
-        statusLine += theme.fg("muted", ", answer");
-      }
       if (details?.truncated) {
         statusLine += theme.fg("warning", ", truncated");
       }
-      if (details?.depth || details?.outputType) {
-        statusLine += theme.fg("dim", ` (${details?.depth ?? "standard"}/${details?.outputType ?? "searchResults"})`);
+      if (details?.depth) {
+        statusLine += theme.fg("dim", ` (${details.depth})`);
       }
 
       if (!expanded) {

@@ -100,42 +100,26 @@ Both tools truncate returned content to 2,000 lines or 50KB, whichever is hit fi
 
 ### `linkup_search`
 
-Search the web using Linkup.
+Search the web using Linkup and return raw search results/snippets. The extension intentionally uses Linkup's `searchResults` output type so agents inspect sources directly instead of relying on pre-composed answers.
 
 Parameters:
 
 - `query` — natural-language search query
 - `depth` — optional search depth: `fast`, `standard`, or `deep`; default `standard`
-- `outputType` — optional output type: `searchResults`, `sourcedAnswer`, or `structured`; default `searchResults`
 - `maxResults` — optional result limit, 1–100; if omitted, Linkup applies its server-side default
 - `includeDomains` — optional array of domains to search within
 - `excludeDomains` — optional array of domains to exclude
 - `fromDate` — optional earliest result date, `YYYY-MM-DD`
 - `toDate` — optional latest result date, `YYYY-MM-DD`
 - `includeImages` — optional boolean, default false
-- `includeInlineCitations` — optional boolean for `sourcedAnswer`, default false
-- `includeSources` — optional boolean for `structured`, default false
-- `structuredOutputSchema` — JSON schema string, required when `outputType` is `structured`
 
-Example raw search:
+Example search:
 
 ```json
 {
   "query": "Linkup API pricing",
   "depth": "standard",
-  "outputType": "searchResults",
   "maxResults": 5
-}
-```
-
-Example sourced answer:
-
-```json
-{
-  "query": "What is Microsoft's 2024 revenue?",
-  "depth": "standard",
-  "outputType": "sourcedAnswer",
-  "includeInlineCitations": true
 }
 ```
 
@@ -171,10 +155,8 @@ Use `renderJs: true` only when needed for client-rendered pages; it costs more t
 
 As of the current Linkup docs:
 
-- Search `fast`/`standard` + `searchResults`: $0.005 per call
-- Search `fast`/`standard` + `sourcedAnswer`/`structured`: $0.006 per call
-- Search `deep` + `searchResults`: $0.05 per call
-- Search `deep` + `sourcedAnswer`/`structured`: $0.055 per call
+- Search `fast`/`standard`: $0.005 per call
+- Search `deep`: $0.05 per call
 - Fetch without JS rendering: $0.001 per call
 - Fetch with JS rendering: $0.005 per call
 
