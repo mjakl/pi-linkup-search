@@ -23,6 +23,19 @@ interface LinkupConfig {
   apiKey?: string;
 }
 
+interface LinkupImage {
+  alt?: string;
+  url?: string;
+  src?: string;
+  imageUrl?: string;
+  image_url?: string;
+  thumbnailUrl?: string;
+  thumbnail_url?: string;
+  [key: string]: unknown;
+}
+
+type LinkupSearchImage = LinkupImage | string;
+
 interface LinkupSearchResult {
   name?: string;
   title?: string;
@@ -46,13 +59,14 @@ interface LinkupSource {
 interface LinkupSearchResponse {
   results?: LinkupSearchResult[];
   sources?: LinkupSource[];
+  images?: LinkupSearchImage[];
   [key: string]: unknown;
 }
 
 interface LinkupFetchResponse {
   markdown?: string;
   rawHtml?: string;
-  images?: Array<{ alt?: string; url?: string; [key: string]: unknown }>;
+  images?: LinkupImage[];
   [key: string]: unknown;
 }
 
@@ -304,6 +318,62 @@ function formatScalarMetadataValue(value: unknown): string | undefined {
   return undefined;
 }
 
+function extractImageUrl(image: unknown): string | undefined {
+  if (typeof image === "string" && image.trim()) return image.trim();
+  if (!image || typeof image !== "object") return undefined;
+
+  const record = image as Record<string, unknown>;
+  return unknownToString(record.url)
+    ?? unknownToString(record.src)
+    ?? unknownToString(record.imageUrl)
+    ?? unknownToString(record.image_url)
+    ?? unknownToString(record.thumbnailUrl)
+    ?? unknownToString(record.thumbnail_url);
+}
+
+function extractImageAlt(image: unknown): string | undefined {
+  if (!image || typeof image !== "object") return undefined;
+  const record = image as Record<string, unknown>;
+  return unknownToString(record.alt) ?? unknownToString(record.title) ?? unknownToString(record.description);
+}
+
+function collectSearchImages(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  return value === undefined || value === null ? [] : [value];
+}
+
+function extractSearchResultImages(result: LinkupSearchResult | LinkupSource | LinkupSearchResponse): unknown[] {
+  return [
+    ...collectSearchImages(result.images),
+    ...collectSearchImages(result.image),
+    ...collectSearchImages(result.thumbnail),
+    ...collectSearchImages(result.thumbnails),
+  ];
+}
+
+function formatSearchImages(images: unknown[]): string | undefined {
+  const lines = images
+    .map((image) => {
+      const url = extractImageUrl(image);
+      if (!url) return undefined;
+      const alt = extractImageAlt(image);
+      return `- ${url}${alt ? ` (${previewText(alt, 120)})` : ""}`;
+    })
+    .filter((line): line is string => Boolean(line))
+    .slice(0, 10);
+
+  return lines.length > 0 ? lines.join("\n") : undefined;
+}
+
+function countSearchImages(response: LinkupSearchResponse): number {
+  const results = Array.isArray(response.results) ? response.results : [];
+  const sources = Array.isArray(response.sources) ? response.sources : [];
+  return [response, ...results, ...sources]
+    .flatMap(extractSearchResultImages)
+    .filter(extractImageUrl)
+    .length;
+}
+
 function formatSearchResultMetadata(result: LinkupSearchResult | LinkupSource): string | undefined {
   const omittedKeys = new Set([
     "name", "title", "url", "content", "snippet", "favicon", "type",
@@ -342,10 +412,12 @@ function formatSearchResultItem(result: LinkupSearchResult | LinkupSource, index
   const title = result.name?.trim() || result.title?.trim() || result.url?.trim() || "Untitled result";
   const snippet = result.content?.trim() || result.snippet?.trim();
   const metadata = formatSearchResultMetadata(result);
+  const images = formatSearchImages(extractSearchResultImages(result));
   let output = `### ${index}. ${title}\n`;
   if (result.url) output += `**URL:** ${result.url}\n`;
   if ("type" in result && typeof result.type === "string" && result.type.trim()) output += `**Type:** ${result.type}\n`;
   if (metadata) output += `**Metadata:** ${metadata}\n`;
+  if (images) output += `**Images:**\n${images}\n`;
   if (snippet) output += `${snippet}\n`;
   return output.trim();
 }
@@ -368,8 +440,13 @@ function formatSearchResults(response: LinkupSearchResponse): string {
     output += "\n\n";
   }
 
+  const topLevelImages = formatSearchImages(extractSearchResultImages(response));
+  if (topLevelImages) {
+    output += `## Images\n\n${topLevelImages}\n\n`;
+  }
+
   if (!output.trim()) {
-    const reserved = new Set(["results", "sources"]);
+    const reserved = new Set(["results", "sources", "images"]);
     const extraKeys = Object.keys(response).filter((key) => !reserved.has(key));
     if (extraKeys.length > 0) {
       output = `## Additional Response Data\n\n\`\`\`json\n${JSON.stringify(response, null, 2)}\n\`\`\``;
@@ -524,6 +601,7 @@ export default function (pi: ExtensionAPI) {
         const output = truncateToolOutput(formattedOutput, "pi-linkup-search");
         const resultCount = Array.isArray(response.results) ? response.results.length : 0;
         const sourceCount = Array.isArray(response.sources) ? response.sources.length : 0;
+        const imageCount = countSearchImages(response);
 
         return {
           content: [{ type: "text", text: output.text }],
@@ -532,6 +610,7 @@ export default function (pi: ExtensionAPI) {
             depth,
             resultCount,
             sourceCount,
+            imageCount,
             truncated: Boolean(output.truncation?.truncated),
             truncation: output.truncation,
             fullOutputPath: output.fullOutputPath,
@@ -567,6 +646,7 @@ export default function (pi: ExtensionAPI) {
       const details = result.details as {
         resultCount?: number;
         sourceCount?: number;
+        imageCount?: number;
         depth?: string;
         truncated?: boolean;
         fullOutputPath?: string;
@@ -589,6 +669,9 @@ export default function (pi: ExtensionAPI) {
       let statusLine = theme.fg("success", pluralize(details?.resultCount ?? 0, "result"));
       if ((details?.sourceCount ?? 0) > 0) {
         statusLine += theme.fg("muted", `, ${pluralize(details?.sourceCount ?? 0, "source")}`);
+      }
+      if ((details?.imageCount ?? 0) > 0) {
+        statusLine += theme.fg("muted", `, ${pluralize(details?.imageCount ?? 0, "image")}`);
       }
       if (details?.truncated) {
         statusLine += theme.fg("warning", ", truncated");

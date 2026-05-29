@@ -113,7 +113,7 @@ Parameters:
 - `excludeDomains` — optional array of domains to exclude
 - `fromDate` — optional earliest result date, `YYYY-MM-DD`
 - `toDate` — optional latest result date, `YYYY-MM-DD`
-- `includeImages` — optional boolean, default false
+- `includeImages` — optional boolean, default false; include relevant image URLs in formatted results when Linkup returns them
 
 Example search:
 
