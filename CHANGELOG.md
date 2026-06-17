@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Restructure the README into a user guide and technical reference.
 - Truncate `linkup_search` and `linkup_fetch` tool output to Pi's default 2,000-line/50KB limit and save full truncated output to a temporary file.
 - Use Pi's Google-compatible string enum schema helper for search options.
 - Document that omitted `maxResults` uses Linkup's server-side default.
